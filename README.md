@@ -5,9 +5,9 @@
 [![Zero Injection](https://img.shields.io/badge/Safety-Zero%20JS%20Injection%20%2F%20No%20Script-2EA043)](#為什麼安全零腳本零注入)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> **Windows 輕量雙瀏覽器視窗停靠與循環倒數小工具** — 解決網頁遊戲「**最小化／被遮擋就暫停**」與「**限制最小視窗大小**」的雙重痛點。完全使用原廠 Edge / Chrome 視窗，**0 腳本、0 JS 注入、單檔僅 ~216 KB**！
+> **Windows 輕量可擴充瀏覽器視窗停靠與循環倒數小工具（支援 1～6 開自由加減）** — 解決網頁遊戲「**最小化／被遮擋就暫停**」與「**限制最小視窗大小**」的雙重痛點。完全使用原廠 Edge / Chrome 視窗，**0 腳本、0 JS 注入、單檔僅 ~220 KB**！
 >
-> *A lightweight, zero-injection Windows window manager & AFK countdown timer for keeping two browser windows (Edge / Chrome / any app) visible at full size in a tiny corner peek without pausing background-throttled web games.*
+> *A lightweight, zero-injection Windows window manager & AFK countdown timer for keeping 1 to 6 browser windows (Edge / Chrome / any app) visible at full size in tiny corner peeks without pausing background-throttled web games.*
 
 ---
 
@@ -36,8 +36,8 @@
 
 | 功能 | 說明 |
 | :--- | :--- |
-| **精準挑選特定視窗** | 手動點 `選 #1`、`選 #2` 只綁定你要的兩個獨立視窗（例如一邊 Edge、一邊 Chrome），完全不影響其他工作視窗。 |
-| **右下角極小微露（預設）** | 保持瀏覽器原本大尺寸（突破瀏覽器 `500px` 與遊戲最小視窗限制），只在右下角露出極小兩格（`70×40` / `110×55` / `160×85` / `220×120`），支援橫排／直排。 |
+| **動態可擴充槽位（1～6 開）** | 預設單開 1 格最省空間；點 **`＋`** 一鍵新增至最多 6 個獨立視窗（Edge / Chrome / 任意視窗混搭），點 **`✕`** 自動還原並收縮，各槽位搭配獨立識別色，絕不綁架其他工作視窗。 |
+| **右下角極小微露（預設）** | 保持瀏覽器原本大尺寸（突破瀏覽器 `500px` 與遊戲最小視窗限制），只在右下角依序錯開露出極小格子（`70×40` / `110×55` / `160×85` / `220×120`），支援橫排／直排。 |
 | **點擊秒還原・支援最大化** | 點擊右下角微露小格，瞬間彈回原本位置與大尺寸（原本是最大化也會自動還原最大化）；按 **`Alt + Q`** 立刻縮回。 |
 | **真視窗縮小停靠模式** | 亦可於 `⚙` 設定切換為直接縮小停靠模式，彈性配合不同需求。 |
 | **防手滑三色倒數計時** | 🟢 **綠色**（待機／中途開窗暫停保留秒數）→ 🟡 **黃色**（全部縮小自動倒數）→ 🔴 **紅色**（時間到同步紅框提醒，開窗處理即自動重置）。 |
@@ -56,9 +56,9 @@
 ## 🚀 快速開始（3 步驟上手）
 
 ### 方式一：直接下載免安裝單檔（推薦）
-1. 前往右側 **[Releases](https://github.com/0xlurk/BrowserDockBox/releases)** 下載最新版的 `BrowserDockBox.exe`（單檔約 216 KB，需安裝 [.NET 7 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/7.0)）。
-2. 把你要掛機的兩個分頁分別拉成獨立視窗（例如一個 Edge、一個 Chrome），並開啟 `BrowserDockBox.exe`。
-3. 點擊 **`選 #1`** 與 **`選 #2`** 挑好這兩個視窗，按下 **`📥 縮到角落 (Alt+Q)`** 即可開始掛機！
+1. 前往右側 **[Releases](https://github.com/0xlurk/BrowserDockBox/releases)** 下載最新版的 `BrowserDockBox.exe`（單檔約 220 KB，需安裝 [.NET 7 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/7.0)）。
+2. 把你要掛機的分頁拉成獨立視窗（單開或 Edge + Chrome 多開皆可），開啟 `BrowserDockBox.exe`。
+3. 點擊 **`選 #1`** 挑好第一個視窗（要多開就點 **`＋`** 隨時擴充至最多 6 個），按下 **`📥 縮到角落 (Alt+Q)`** 即可開始掛機！
    - 需要操作時：直接用滑鼠點右下角那兩小格（或點控制條上的視窗名）。
    - 操作完成後：按鍵盤 **`Alt + Q`** 立刻全部縮回角落並自動倒數。
 
@@ -89,7 +89,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 
 ## 🌐 English Overview
 
-**BrowserDockBox** is a lightweight (~216 KB) Windows WPF utility built with pure Win32 APIs (`SetWindowPos`, `RegisterHotKey`) designed for players and multitaskers who need **two browser windows (e.g., Edge + Chrome) to stay actively rendered without occupying the whole screen**.
+**BrowserDockBox** is a lightweight (~220 KB) Windows WPF utility built with pure Win32 APIs (`SetWindowPos`, `RegisterHotKey`) designed for players and multitaskers who need **1 to 6 browser windows (e.g., Edge + Chrome) to stay actively rendered without occupying the whole screen**.
 
 ### Why BrowserDockBox?
 - **Prevent Browser Occlusion Pausing**: Many web games pause when minimized or covered by other windows due to Chromium's native occlusion throttling.

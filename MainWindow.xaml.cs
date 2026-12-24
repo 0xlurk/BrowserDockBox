@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -11,6 +13,18 @@ namespace BrowserDockBox;
 public partial class MainWindow : Window
 {
     private const int HOTKEY_ID = 9001;
+    private const int MaxSlots = 6;
+
+    // Distinct accent palette for slots #1 .. #6
+    private static readonly Color[] SlotPalette =
+    {
+        Color.FromRgb(74, 134, 245),  // #1 Blue
+        Color.FromRgb(63, 185, 132),  // #2 Green
+        Color.FromRgb(167, 139, 250), // #3 Violet
+        Color.FromRgb(251, 146, 60),  // #4 Orange
+        Color.FromRgb(244, 114, 182), // #5 Pink
+        Color.FromRgb(56, 189, 248),  // #6 Sky Cyan
+    };
 
     private enum TimerState
     {
@@ -19,9 +33,28 @@ public partial class MainWindow : Window
         Expired     // Red (00:00 time up!)
     }
 
+    private class BoundSlot
+    {
+        public IntPtr TargetHwnd { get; set; } = IntPtr.Zero;
+        public string ShortTag { get; set; } = "";
+        public NativeMethods.RECT? SavedNormalRect { get; set; }
+        public bool WasMaximized { get; set; }
+        public bool IsDocked { get; set; }
+        public ClickOverlayWindow? ClickOverlay { get; set; }
+
+        // Dynamic UI controls for this slot
+        public Border Container { get; init; } = null!;
+        public Button BtnPick { get; init; } = null!;
+        public Button BtnToggle { get; init; } = null!;
+        public TextBlock TxtLabel { get; init; } = null!;
+        public Button BtnClear { get; init; } = null!;
+    }
+
     private readonly DockConfig _config;
     private readonly DispatcherTimer _syncTimer;
     private readonly DispatcherTimer _countdownTimer;
+    private readonly List<BoundSlot> _slots = new();
+
     private IntPtr _selfHwnd = IntPtr.Zero;
     private HwndSource? _hwndSource;
     private bool _isInitializing = true;
@@ -30,26 +63,15 @@ public partial class MainWindow : Window
     private TimeSpan _remaining;
     private DateTime _lastTickUtc;
 
-    private class BoundSlot
-    {
-        public int Index { get; init; }
-        public IntPtr TargetHwnd { get; set; } = IntPtr.Zero;
-        public string ShortTag { get; set; } = "";
-        public NativeMethods.RECT? SavedNormalRect { get; set; }
-        public bool WasMaximized { get; set; }
-        public bool IsDocked { get; set; }
-        public ClickOverlayWindow? ClickOverlay { get; set; }
-    }
-
-    private readonly BoundSlot _slot1 = new() { Index = 1 };
-    private readonly BoundSlot _slot2 = new() { Index = 2 };
-
     private bool IsCornerPeekMode => _config.LayoutMode is 0 or 1;
 
     public MainWindow()
     {
         InitializeComponent();
         _config = DockConfig.Load();
+
+        // Start ultra-compact with 1 slot by default; click "+" anytime to expand up to 6 slots
+        AddNewSlotControl();
 
         Left = ClampX(_config.Left);
         Top = ClampY(_config.Top);
@@ -89,13 +111,115 @@ public partial class MainWindow : Window
         _isInitializing = false;
     }
 
+    private Color GetSlotAccent(int zeroBasedIndex) => SlotPalette[zeroBasedIndex % SlotPalette.Length];
+
+    private Color GetSlotTextAccent(int zeroBasedIndex)
+    {
+        Color c = GetSlotAccent(zeroBasedIndex);
+        // Lighten slightly for crisp legibility on dark button background
+        byte r = (byte)Math.Min(255, c.R + 55);
+        byte g = (byte)Math.Min(255, c.G + 45);
+        byte b = (byte)Math.Min(255, c.B + 45);
+        return Color.FromRgb(r, g, b);
+    }
+
+    private BoundSlot AddNewSlotControl()
+    {
+        var miniBtnStyle = (Style)FindResource("MiniBtn");
+        var groupBorderStyle = (Style)FindResource("SlotGroupBorder");
+
+        var btnPick = new Button
+        {
+            Style = miniBtnStyle,
+            Padding = new Thickness(6, 3, 6, 3),
+            Content = "選 #1"
+        };
+
+        var txtLabel = new TextBlock
+        {
+            Text = "未選擇",
+            FontWeight = FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+
+        var btnToggle = new Button
+        {
+            Style = miniBtnStyle,
+            MinWidth = 84,
+            MaxWidth = 140,
+            Padding = new Thickness(7, 3, 7, 3),
+            Content = txtLabel
+        };
+
+        var btnClear = new Button
+        {
+            Style = miniBtnStyle,
+            Content = "✕",
+            Padding = new Thickness(4, 3, 4, 3),
+            Foreground = new SolidColorBrush(Color.FromRgb(154, 166, 188))
+        };
+
+        var stack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        stack.Children.Add(btnPick);
+        stack.Children.Add(btnToggle);
+        stack.Children.Add(btnClear);
+
+        var container = new Border
+        {
+            Style = groupBorderStyle,
+            Child = stack
+        };
+
+        var slot = new BoundSlot
+        {
+            Container = container,
+            BtnPick = btnPick,
+            BtnToggle = btnToggle,
+            TxtLabel = txtLabel,
+            BtnClear = btnClear
+        };
+
+        btnPick.Click += (_, _) => PickWindowForSlot(slot);
+        btnToggle.Click += (_, _) => ToggleSlot(slot);
+        btnClear.Click += (_, _) => RemoveOrClearSlot(slot);
+
+        _slots.Add(slot);
+        SlotsPanel.Children.Add(container);
+        RefreshAllSlotIndexesAndUI();
+        return slot;
+    }
+
+    private void RefreshAllSlotIndexesAndUI()
+    {
+        for (int i = 0; i < _slots.Count; i++)
+        {
+            var slot = _slots[i];
+            int num = i + 1;
+            slot.BtnPick.Content = $"選 #{num}";
+            slot.BtnPick.ToolTip = $"挑選特定視窗 #{num}";
+            slot.BtnClear.ToolTip = _slots.Count > 1
+                ? $"移除槽位 #{num}（若已停靠會自動還原原大小）"
+                : $"解除綁定 #{num}（還原原大小）";
+            slot.TxtLabel.Foreground = new SolidColorBrush(GetSlotTextAccent(i));
+
+            if (slot.ClickOverlay != null && slot.TargetHwnd != IntPtr.Zero)
+            {
+                slot.ClickOverlay.UpdateLabel($"#{num} {slot.ShortTag}");
+            }
+
+            UpdateSlotUI(slot);
+        }
+
+        BtnAddSlot.Visibility = _slots.Count < MaxSlots ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void MainWindow_SourceInitialized(object? sender, EventArgs e)
     {
         _selfHwnd = new WindowInteropHelper(this).Handle;
         _hwndSource = HwndSource.FromHwnd(_selfHwnd);
         _hwndSource?.AddHook(WndProc);
 
-        // Global hotkey Alt+Q to dock bound windows back to corner
+        // Global hotkey Alt+Q to dock all bound windows back to corner
         NativeMethods.RegisterHotKey(_selfHwnd, HOTKEY_ID, NativeMethods.MOD_ALT, NativeMethods.VK_Q);
     }
 
@@ -112,8 +236,8 @@ public partial class MainWindow : Window
     private static double ClampX(double left)
     {
         double minX = SystemParameters.VirtualScreenLeft;
-        double maxX = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 260;
-        if (left < minX || left > maxX) return SystemParameters.WorkArea.Right - 560;
+        double maxX = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 220;
+        if (left < minX || left > maxX) return SystemParameters.WorkArea.Right - 460;
         return left;
     }
 
@@ -158,16 +282,15 @@ public partial class MainWindow : Window
             : new SolidColorBrush(Color.FromRgb(56, 64, 82));
     }
 
-    private void BindSlot(BoundSlot slot, WindowInfo win)
+    private bool BindSlot(BoundSlot slot, WindowInfo win)
     {
-        BoundSlot other = slot.Index == 1 ? _slot2 : _slot1;
-        if (other.TargetHwnd == win.Handle)
+        if (_slots.Any(s => s != slot && s.TargetHwnd == win.Handle))
         {
-            MessageBox.Show("這個視窗已經綁定在另一個槽位了，請選擇不同的視窗。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
+            MessageBox.Show("這個視窗已經綁定在其他槽位了，請選擇不同的視窗。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
         }
 
-        UnbindSlot(slot, restoreIfDocked: true);
+        UnbindSlotData(slot, restoreIfDocked: true);
 
         slot.TargetHwnd = win.Handle;
         slot.ShortTag = win.ProcessName.ToLowerInvariant() switch
@@ -182,6 +305,7 @@ public partial class MainWindow : Window
         CaptureNormalState(slot);
         UpdateSlotUI(slot);
         EvaluateTimerState();
+        return true;
     }
 
     private static void CaptureNormalState(BoundSlot slot)
@@ -195,7 +319,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UnbindSlot(BoundSlot slot, bool restoreIfDocked)
+    private void UnbindSlotData(BoundSlot slot, bool restoreIfDocked)
     {
         HideClickOverlay(slot);
 
@@ -209,40 +333,51 @@ public partial class MainWindow : Window
         slot.ShortTag = "";
         slot.SavedNormalRect = null;
         slot.WasMaximized = false;
+    }
 
-        UpdateSlotUI(slot);
+    private void RemoveOrClearSlot(BoundSlot slot)
+    {
+        UnbindSlotData(slot, restoreIfDocked: true);
+
+        if (_slots.Count > 1)
+        {
+            _slots.Remove(slot);
+            SlotsPanel.Children.Remove(slot.Container);
+        }
+
+        RefreshAllSlotIndexesAndUI();
+        RepositionDockedSlots();
         EvaluateTimerState();
     }
 
     private void UpdateSlotUI(BoundSlot slot)
     {
-        TextBlock txt = slot.Index == 1 ? TxtSlot1 : TxtSlot2;
-        Button btn = slot.Index == 1 ? BtnToggle1 : BtnToggle2;
-        Border box = slot.Index == 1 ? Slot1Box : Slot2Box;
+        int idx = _slots.IndexOf(slot);
+        if (idx < 0) return;
 
         if (slot.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(slot.TargetHwnd))
         {
             string fullTitle = NativeMethods.GetTitle(slot.TargetHwnd);
-            string displayTitle = fullTitle.Length > 13 ? fullTitle.Substring(0, 13) + "…" : fullTitle;
+            string displayTitle = fullTitle.Length > 12 ? fullTitle.Substring(0, 12) + "…" : fullTitle;
             string prefix = slot.IsDocked ? "▪ " : "⤢ ";
-            txt.Text = $"{prefix}{slot.ShortTag}: {displayTitle}";
-            btn.ToolTip = slot.IsDocked
+            slot.TxtLabel.Text = $"{prefix}{slot.ShortTag}: {displayTitle}";
+            slot.BtnToggle.ToolTip = slot.IsDocked
                 ? $"[已在角落掛機] {fullTitle}\n點擊還原回原本大小操作"
                 : $"[展開操作中] {fullTitle}\n點擊單獨縮到角落掛機";
 
-            box.BorderBrush = slot.IsDocked
+            slot.Container.BorderBrush = slot.IsDocked
                 ? new SolidColorBrush(Color.FromRgb(50, 58, 76))
-                : (slot.Index == 1 ? new SolidColorBrush(Color.FromRgb(74, 134, 245)) : new SolidColorBrush(Color.FromRgb(63, 185, 132)));
+                : new SolidColorBrush(GetSlotAccent(idx));
         }
         else
         {
-            txt.Text = "未選擇";
-            btn.ToolTip = "尚未綁定視窗，請點左邊「選」按鈕挑選";
-            box.BorderBrush = new SolidColorBrush(Color.FromRgb(50, 58, 76));
+            slot.TxtLabel.Text = "未選擇";
+            slot.BtnToggle.ToolTip = "尚未綁定視窗，請點左邊「選」按鈕挑選";
+            slot.Container.BorderBrush = new SolidColorBrush(Color.FromRgb(50, 58, 76));
         }
     }
 
-    private (int winX, int winY, NativeMethods.RECT visiblePeekRect) ComputeCornerPeekPlacement(int slotIndex)
+    private (int winX, int winY, NativeMethods.RECT visiblePeekRect) ComputeCornerPeekPlacement(int activeOrderIdx, int activeTotalCount)
     {
         var source = PresentationSource.FromVisual(this);
         double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
@@ -255,123 +390,128 @@ public partial class MainWindow : Window
         int ph = Math.Max(32, _config.PeekHeight);
         const int gap = 4;
 
+        int stepsFromEnd = (activeTotalCount - 1) - activeOrderIdx;
+
         if (_config.LayoutMode == 0)
         {
-            // Horizontal bottom-right corner peek:
-            // Slot 1 sits to the left of Slot 2; Slot 2 sits on top Z-order so only pw x ph of each is visible!
-            int x = slotIndex == 1 ? (workRightPx - (pw * 2 + gap)) : (workRightPx - pw);
+            // Horizontal bottom-right corner peek for N windows:
+            // Later slots sit further right and higher in Z-order so every slot exposes exactly pw x ph!
+            int x = workRightPx - pw - stepsFromEnd * (pw + gap);
             int y = workBottomPx - ph;
             var rect = new NativeMethods.RECT { Left = x, Top = y, Right = x + pw, Bottom = y + ph };
             return (x, y, rect);
         }
         else
         {
-            // Vertical bottom-right corner peek:
-            // Slot 1 sits above Slot 2; Slot 2 sits on top Z-order so only pw x ph of each is visible!
+            // Vertical bottom-right corner peek for N windows:
+            // Later slots sit lower and higher in Z-order so every slot exposes exactly pw x ph!
             int x = workRightPx - pw;
-            int y = slotIndex == 1 ? (workBottomPx - (ph * 2 + gap)) : (workBottomPx - ph);
+            int y = workBottomPx - ph - stepsFromEnd * (ph + gap);
             var rect = new NativeMethods.RECT { Left = x, Top = y, Right = x + pw, Bottom = y + ph };
             return (x, y, rect);
         }
     }
 
-    private (int x, int y) ComputeRealShrinkPositionPx(int slotIndex)
+    private void DockSlotsCore(IEnumerable<BoundSlot> targetsToEnsureDocked)
     {
-        var source = PresentationSource.FromVisual(this);
-        double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-        double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
-
-        int barLeftPx = (int)Math.Round(Left * scaleX);
-        int barTopPx = (int)Math.Round(Top * scaleY);
-        int barBottomPx = (int)Math.Round((Top + ActualHeight) * scaleY) + 4;
-
-        int w = _config.ShrinkWidth;
-        int h = _config.ShrinkHeight;
-
-        int workLeftPx = (int)Math.Round(SystemParameters.WorkArea.Left * scaleX);
-        int workTopPx = (int)Math.Round(SystemParameters.WorkArea.Top * scaleY);
-        int workRightPx = (int)Math.Round(SystemParameters.WorkArea.Right * scaleX);
-        int workBottomPx = (int)Math.Round(SystemParameters.WorkArea.Bottom * scaleY);
-
-        int baseY = barBottomPx;
-        if (baseY + h * 2 + 6 > workBottomPx)
+        foreach (var s in targetsToEnsureDocked)
         {
-            baseY = Math.Max(workTopPx, barTopPx - (h * 2 + 6) - 4);
+            if (s.TargetHwnd == IntPtr.Zero || !NativeMethods.IsWindow(s.TargetHwnd)) continue;
+            if (!s.IsDocked)
+            {
+                CaptureNormalState(s);
+            }
+            s.IsDocked = true;
         }
 
-        int baseX = Math.Max(workLeftPx, Math.Min(barLeftPx, workRightPx - w));
-        if (slotIndex == 1) return (baseX, baseY);
-
-        int slot1ActualH = h;
-        if (_slot1.IsDocked && _slot1.TargetHwnd != IntPtr.Zero && NativeMethods.GetWindowRect(_slot1.TargetHwnd, out var r1))
-        {
-            slot1ActualH = Math.Max(h, r1.Height);
-        }
-
-        return (baseX, Math.Min(baseY + slot1ActualH + 6, Math.Max(workTopPx, workBottomPx - h)));
-    }
-
-    private void DockSlot(BoundSlot slot, bool reorderZOrderAfter = true)
-    {
-        if (slot.TargetHwnd == IntPtr.Zero || !NativeMethods.IsWindow(slot.TargetHwnd)) return;
-
-        if (!slot.IsDocked)
-        {
-            CaptureNormalState(slot);
-        }
+        // Layout all currently bound slots that have valid handles (preserve consistent slot positions!)
+        var boundSlots = _slots.Where(s => s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd)).ToList();
+        int totalBound = boundSlots.Count;
 
         if (IsCornerPeekMode)
         {
-            var (wx, wy, visibleRect) = ComputeCornerPeekPlacement(slot.Index);
-            // Keep original full size so neither browser min-width nor game min-size is ever triggered!
-            NativeMethods.MoveWindowKeepSize(slot.TargetHwnd, wx, wy, topmost: _config.Topmost);
-            slot.IsDocked = true;
-            ShowClickOverlay(slot, visibleRect);
+            for (int bIdx = 0; bIdx < totalBound; bIdx++)
+            {
+                var slot = boundSlots[bIdx];
+                if (!slot.IsDocked) continue;
+
+                var (wx, wy, visibleRect) = ComputeCornerPeekPlacement(bIdx, totalBound);
+                NativeMethods.MoveWindowKeepSize(slot.TargetHwnd, wx, wy, topmost: _config.Topmost);
+                ShowClickOverlay(slot, visibleRect);
+                UpdateSlotUI(slot);
+            }
         }
         else
         {
-            var (x, y) = ComputeRealShrinkPositionPx(slot.Index);
-            NativeMethods.ShrinkAndDock(slot.TargetHwnd, x, y, _config.ShrinkWidth, _config.ShrinkHeight, topmost: _config.Topmost);
-            slot.IsDocked = true;
-            if (NativeMethods.GetWindowRect(slot.TargetHwnd, out var actualRect))
+            var source = PresentationSource.FromVisual(this);
+            double scaleX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
+            double scaleY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+
+            int barLeftPx = (int)Math.Round(Left * scaleX);
+            int barTopPx = (int)Math.Round(Top * scaleY);
+            int barBottomPx = (int)Math.Round((Top + ActualHeight) * scaleY) + 4;
+
+            int w = _config.ShrinkWidth;
+            int h = _config.ShrinkHeight;
+
+            int workLeftPx = (int)Math.Round(SystemParameters.WorkArea.Left * scaleX);
+            int workTopPx = (int)Math.Round(SystemParameters.WorkArea.Top * scaleY);
+            int workRightPx = (int)Math.Round(SystemParameters.WorkArea.Right * scaleX);
+            int workBottomPx = (int)Math.Round(SystemParameters.WorkArea.Bottom * scaleY);
+
+            int baseX = Math.Max(workLeftPx, Math.Min(barLeftPx, workRightPx - w));
+            int curY = barBottomPx;
+            if (curY + h > workBottomPx)
             {
-                ShowClickOverlay(slot, actualRect);
+                curY = Math.Max(workTopPx, barTopPx - h - 4);
+            }
+
+            foreach (var slot in boundSlots)
+            {
+                if (!slot.IsDocked) continue;
+
+                int clampedY = Math.Min(curY, Math.Max(workTopPx, workBottomPx - h));
+                NativeMethods.ShrinkAndDock(slot.TargetHwnd, baseX, clampedY, w, h, topmost: _config.Topmost);
+
+                int actualH = h;
+                if (NativeMethods.GetWindowRect(slot.TargetHwnd, out var actualRect))
+                {
+                    actualH = Math.Max(h, actualRect.Height);
+                    ShowClickOverlay(slot, actualRect);
+                }
+
+                curY = clampedY + actualH + 6;
+                UpdateSlotUI(slot);
             }
         }
 
-        UpdateSlotUI(slot);
-
-        if (reorderZOrderAfter)
-        {
-            EnforceDockZOrder();
-            EvaluateTimerState();
-        }
+        EnforceDockZOrder();
+        EvaluateTimerState();
     }
 
     private void EnforceDockZOrder()
     {
-        // Crucial for CornerPeek: Slot 2 MUST sit above Slot 1 in Z-order so Slot 1's off-to-the-right body
-        // never covers Slot 2's peek area, and both click overlays sit above both browsers!
-        if (_slot1.IsDocked && _slot1.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(_slot1.TargetHwnd))
+        // Crucial for CornerPeek with N windows: apply Topmost in ascending slot order (0 .. N-1)
+        // so slot k+1 sits cleanly above slot k and never gets covered by slot k's offscreen body!
+        foreach (var slot in _slots)
         {
-            NativeMethods.SetWindowPos(
-                _slot1.TargetHwnd,
-                _config.Topmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
-                0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            if (slot.IsDocked && slot.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(slot.TargetHwnd))
+            {
+                NativeMethods.SetWindowPos(
+                    slot.TargetHwnd,
+                    _config.Topmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
+                    0, 0, 0, 0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            }
         }
 
-        if (_slot2.IsDocked && _slot2.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(_slot2.TargetHwnd))
+        foreach (var slot in _slots)
         {
-            NativeMethods.SetWindowPos(
-                _slot2.TargetHwnd,
-                _config.Topmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
-                0, 0, 0, 0,
-                NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            if (slot.IsDocked)
+            {
+                slot.ClickOverlay?.EnsureAboveShrunkWindow();
+            }
         }
-
-        _slot1.ClickOverlay?.EnsureAboveShrunkWindow();
-        _slot2.ClickOverlay?.EnsureAboveShrunkWindow();
     }
 
     private void RestoreSlot(BoundSlot slot)
@@ -388,39 +528,34 @@ public partial class MainWindow : Window
 
     private void DockAllBound()
     {
-        bool any = false;
-        if (_slot1.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(_slot1.TargetHwnd))
+        var validSlots = _slots.Where(s => s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd)).ToList();
+        if (validSlots.Count == 0)
         {
-            DockSlot(_slot1, reorderZOrderAfter: false);
-            any = true;
-        }
-        if (_slot2.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(_slot2.TargetHwnd))
-        {
-            DockSlot(_slot2, reorderZOrderAfter: false);
-            any = true;
+            MessageBox.Show("請先點「選 #1」挑選要縮小掛機的視窗（多開可點「＋」新增槽位）。", "尚未選擇視窗", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
         }
 
-        EnforceDockZOrder();
-        EvaluateTimerState();
-
-        if (!any)
-        {
-            MessageBox.Show("請先點「選 #1」和「選 #2」挑選你要縮小掛機的特定視窗。", "尚未選擇視窗", MessageBoxButton.OK, MessageBoxImage.Information);
-        }
+        DockSlotsCore(validSlots);
     }
 
     private void RepositionDockedSlots()
     {
-        if (_slot1.IsDocked) DockSlot(_slot1, reorderZOrderAfter: false);
-        if (_slot2.IsDocked) DockSlot(_slot2, reorderZOrderAfter: false);
-        EnforceDockZOrder();
+        var docked = _slots.Where(s => s.IsDocked && s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd)).ToList();
+        if (docked.Count > 0)
+        {
+            DockSlotsCore(docked);
+        }
     }
 
     private void ShowClickOverlay(BoundSlot slot, NativeMethods.RECT targetRect)
     {
+        int idx = _slots.IndexOf(slot);
+        int num = idx >= 0 ? idx + 1 : 1;
+        string label = $"#{num} {slot.ShortTag}";
+
         if (slot.ClickOverlay == null)
         {
-            var overlay = new ClickOverlayWindow($"#{slot.Index} {slot.ShortTag}", isSlot1: slot.Index == 1);
+            var overlay = new ClickOverlayWindow(label, GetSlotAccent(Math.Max(0, idx)));
             overlay.Clicked += () => RestoreSlot(slot);
             overlay.SetAlertRed(_timerState == TimerState.Expired);
             overlay.PositionOverPhysicalRect(targetRect, this);
@@ -429,6 +564,7 @@ public partial class MainWindow : Window
         }
         else
         {
+            slot.ClickOverlay.UpdateLabel(label);
             slot.ClickOverlay.SetAlertRed(_timerState == TimerState.Expired);
             slot.ClickOverlay.PositionOverPhysicalRect(targetRect, this);
             slot.ClickOverlay.EnsureAboveShrunkWindow();
@@ -444,37 +580,63 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PickWindowForSlot(BoundSlot slot)
+    private bool PickWindowForSlot(BoundSlot slot)
     {
-        var dlg = new WindowPickerDialog($"#{slot.Index}", _selfHwnd) { Owner = this };
+        int num = _slots.IndexOf(slot) + 1;
+        var dlg = new WindowPickerDialog($"#{num}", _selfHwnd) { Owner = this };
         if (dlg.ShowDialog() == true && dlg.SelectedWindow != null)
         {
-            BindSlot(slot, dlg.SelectedWindow);
+            return BindSlot(slot, dlg.SelectedWindow);
+        }
+        return false;
+    }
+
+    private void ToggleSlot(BoundSlot slot)
+    {
+        if (slot.TargetHwnd == IntPtr.Zero || !NativeMethods.IsWindow(slot.TargetHwnd))
+        {
+            PickWindowForSlot(slot);
+            return;
+        }
+
+        if (slot.IsDocked)
+        {
+            RestoreSlot(slot);
+        }
+        else
+        {
+            DockSlotsCore(new[] { slot });
         }
     }
 
     private void SyncTimer_Tick(object? sender, EventArgs e)
     {
-        CheckSlotAlive(_slot1);
-        CheckSlotAlive(_slot2);
-    }
-
-    private void CheckSlotAlive(BoundSlot slot)
-    {
-        if (slot.TargetHwnd == IntPtr.Zero) return;
-        if (!NativeMethods.IsWindow(slot.TargetHwnd))
+        bool anyClosed = false;
+        foreach (var slot in _slots.ToList())
         {
-            UnbindSlot(slot, restoreIfDocked: false);
-            return;
+            if (slot.TargetHwnd == IntPtr.Zero) continue;
+            if (!NativeMethods.IsWindow(slot.TargetHwnd))
+            {
+                UnbindSlotData(slot, restoreIfDocked: false);
+                UpdateSlotUI(slot);
+                anyClosed = true;
+                continue;
+            }
+
+            if (slot.IsDocked && !IsCornerPeekMode && slot.ClickOverlay != null &&
+                NativeMethods.GetWindowRect(slot.TargetHwnd, out var cur))
+            {
+                slot.ClickOverlay.PositionOverPhysicalRect(cur, this);
+            }
+
+            UpdateSlotUI(slot);
         }
 
-        if (slot.IsDocked && !IsCornerPeekMode && slot.ClickOverlay != null &&
-            NativeMethods.GetWindowRect(slot.TargetHwnd, out var cur))
+        if (anyClosed)
         {
-            slot.ClickOverlay.PositionOverPhysicalRect(cur, this);
+            RepositionDockedSlots();
+            EvaluateTimerState();
         }
-
-        UpdateSlotUI(slot);
     }
 
     // --- Event Handlers ---
@@ -491,29 +653,34 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BtnPick1_Click(object sender, RoutedEventArgs e) => PickWindowForSlot(_slot1);
-    private void BtnPick2_Click(object sender, RoutedEventArgs e) => PickWindowForSlot(_slot2);
-    private void BtnClear1_Click(object sender, RoutedEventArgs e) => UnbindSlot(_slot1, restoreIfDocked: true);
-    private void BtnClear2_Click(object sender, RoutedEventArgs e) => UnbindSlot(_slot2, restoreIfDocked: true);
-
-    private void BtnToggle1_Click(object sender, RoutedEventArgs e)
+    private void BtnAddSlot_Click(object sender, RoutedEventArgs e)
     {
-        if (_slot1.TargetHwnd == IntPtr.Zero) { PickWindowForSlot(_slot1); return; }
-        if (_slot1.IsDocked) RestoreSlot(_slot1); else DockSlot(_slot1);
-    }
+        if (_slots.Count >= MaxSlots) return;
 
-    private void BtnToggle2_Click(object sender, RoutedEventArgs e)
-    {
-        if (_slot2.TargetHwnd == IntPtr.Zero) { PickWindowForSlot(_slot2); return; }
-        if (_slot2.IsDocked) RestoreSlot(_slot2); else DockSlot(_slot2);
+        // Open picker immediately when clicking "+" so adding a 2nd/3rd window takes just 1 step!
+        int nextNum = _slots.Count + 1;
+        var dlg = new WindowPickerDialog($"#{nextNum}", _selfHwnd) { Owner = this };
+        if (dlg.ShowDialog() == true && dlg.SelectedWindow != null)
+        {
+            if (_slots.Any(s => s.TargetHwnd == dlg.SelectedWindow.Handle))
+            {
+                MessageBox.Show("這個視窗已經綁定在清單中了，請選擇其他視窗。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var newSlot = AddNewSlotControl();
+            BindSlot(newSlot, dlg.SelectedWindow);
+        }
     }
 
     private void BtnShrinkAll_Click(object sender, RoutedEventArgs e) => DockAllBound();
 
     private void BtnRestoreAll_Click(object sender, RoutedEventArgs e)
     {
-        if (_slot1.IsDocked) RestoreSlot(_slot1);
-        if (_slot2.IsDocked) RestoreSlot(_slot2);
+        foreach (var slot in _slots)
+        {
+            if (slot.IsDocked) RestoreSlot(slot);
+        }
     }
 
     private void TglSettings_Changed(object sender, RoutedEventArgs e)
@@ -529,48 +696,43 @@ public partial class MainWindow : Window
     {
         bool wasCorner = IsCornerPeekMode;
         bool willBeCorner = newMode is 0 or 1;
-        bool slot1WasDocked = _slot1.IsDocked;
-        bool slot2WasDocked = _slot2.IsDocked;
+        var previouslyDocked = _slots.Where(s => s.IsDocked).ToList();
 
-        // If switching between CornerPeek and RealShrink, restore first so SavedNormalRect stays clean
         if (wasCorner != willBeCorner)
         {
-            if (slot1WasDocked) RestoreSlot(_slot1);
-            if (slot2WasDocked) RestoreSlot(_slot2);
+            foreach (var s in previouslyDocked)
+            {
+                RestoreSlot(s);
+            }
         }
 
         _config.LayoutMode = newMode;
         HighlightModeButtons();
 
-        if (slot1WasDocked) DockSlot(_slot1, reorderZOrderAfter: false);
-        if (slot2WasDocked) DockSlot(_slot2, reorderZOrderAfter: false);
-        EnforceDockZOrder();
-        EvaluateTimerState();
+        if (previouslyDocked.Count > 0)
+        {
+            DockSlotsCore(previouslyDocked);
+        }
     }
 
     // --- Countdown Timer Logic (Rule 1B: pause mid-way, auto-reset after red expiry) ---
 
     private bool HasAnyBoundWindow()
     {
-        bool b1 = _slot1.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(_slot1.TargetHwnd);
-        bool b2 = _slot2.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(_slot2.TargetHwnd);
-        return b1 || b2;
+        return _slots.Any(s => s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd));
     }
 
     private bool AreAllBoundWindowsDocked()
     {
-        bool b1 = _slot1.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(_slot1.TargetHwnd);
-        bool b2 = _slot2.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(_slot2.TargetHwnd);
-        if (!b1 && !b2) return false;
-        if (b1 && !_slot1.IsDocked) return false;
-        if (b2 && !_slot2.IsDocked) return false;
-        return true;
+        var bound = _slots.Where(s => s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd)).ToList();
+        return bound.Count > 0 && bound.All(s => s.IsDocked);
     }
 
     private void EvaluateTimerState()
     {
         if (!HasAnyBoundWindow())
         {
+            SoundSynthesizer.Stop();
             _remaining = TimeSpan.FromMinutes(_config.TimerMinutes);
             _timerState = TimerState.Idle;
             SyncOverlayAlertColor();
@@ -596,14 +758,12 @@ public partial class MainWindow : Window
         {
             if (_timerState == TimerState.Expired)
             {
-                // Opened a window after time-up (red) -> auto reset to full duration & green standby, stop alert sound
                 SoundSynthesizer.Stop();
                 _remaining = TimeSpan.FromMinutes(_config.TimerMinutes);
                 _timerState = TimerState.Idle;
             }
             else if (_timerState == TimerState.Running)
             {
-                // Rule 1B: opened a window mid-countdown -> pause and keep remaining time (green)
                 var elapsed = DateTime.UtcNow - _lastTickUtc;
                 if (elapsed > TimeSpan.Zero)
                 {
@@ -648,8 +808,10 @@ public partial class MainWindow : Window
     private void SyncOverlayAlertColor()
     {
         bool isRed = _timerState == TimerState.Expired;
-        _slot1.ClickOverlay?.SetAlertRed(isRed);
-        _slot2.ClickOverlay?.SetAlertRed(isRed);
+        foreach (var slot in _slots)
+        {
+            slot.ClickOverlay?.SetAlertRed(isRed);
+        }
     }
 
     private void UpdateTimerUI()
@@ -663,21 +825,18 @@ public partial class MainWindow : Window
         switch (_timerState)
         {
             case TimerState.Idle:
-                // Green (standby / paused)
                 TimerPill.Background = new SolidColorBrush(Color.FromRgb(26, 59, 46));
                 TimerPill.BorderBrush = new SolidColorBrush(Color.FromRgb(52, 211, 153));
                 TxtTimer.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
                 break;
 
             case TimerState.Running:
-                // Yellow (counting down while all bound windows are docked)
                 TimerPill.Background = new SolidColorBrush(Color.FromRgb(62, 48, 18));
                 TimerPill.BorderBrush = new SolidColorBrush(Color.FromRgb(251, 191, 36));
                 TxtTimer.Foreground = new SolidColorBrush(Color.FromRgb(253, 224, 71));
                 break;
 
             case TimerState.Expired:
-                // Red (time is up!)
                 TimerPill.Background = new SolidColorBrush(Color.FromRgb(127, 29, 29));
                 TimerPill.BorderBrush = new SolidColorBrush(Color.FromRgb(248, 113, 113));
                 TxtTimer.Foreground = new SolidColorBrush(Color.FromRgb(255, 228, 230));
@@ -865,8 +1024,10 @@ public partial class MainWindow : Window
             NativeMethods.UnregisterHotKey(_selfHwnd, HOTKEY_ID);
         }
 
-        UnbindSlot(_slot1, restoreIfDocked: true);
-        UnbindSlot(_slot2, restoreIfDocked: true);
+        foreach (var slot in _slots)
+        {
+            UnbindSlotData(slot, restoreIfDocked: true);
+        }
 
         _config.Left = Left;
         _config.Top = Top;

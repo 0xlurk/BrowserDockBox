@@ -1,7 +1,7 @@
 ﻿<Window x:Class="BrowserDockBox.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BrowserDockBox - 雙視窗極小停靠工具"
+        Title="BrowserDockBox - 可擴充視窗極小停靠工具"
         SizeToContent="WidthAndHeight"
         Background="#16181E"
         Foreground="#E8ECF2"
@@ -106,63 +106,19 @@
                                Cursor="SizeAll"
                                ToolTip="按住拖曳移動控制條位置"/>
 
-                    <!-- Slot 1 Explicit Picker & Toggle -->
-                    <Border x:Name="Slot1Box" Style="{StaticResource SlotGroupBorder}">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{StaticResource MiniBtn}"
-                                    Content="選 #1"
-                                    Padding="6,3"
-                                    ToolTip="挑選特定遊戲視窗 #1"
-                                    Click="BtnPick1_Click"/>
-                            <Button x:Name="BtnToggle1"
-                                    Style="{StaticResource MiniBtn}"
-                                    MinWidth="84" MaxWidth="140"
-                                    Padding="7,3"
-                                    ToolTip="單獨縮進角落 / 還原操作視窗 #1"
-                                    Click="BtnToggle1_Click">
-                                <TextBlock x:Name="TxtSlot1"
-                                           Text="未選擇"
-                                           Foreground="#8BB8FF"
-                                           FontWeight="SemiBold"
-                                           TextTrimming="CharacterEllipsis"/>
-                            </Button>
-                            <Button Style="{StaticResource MiniBtn}"
-                                    Content="✕"
-                                    Padding="4,3"
-                                    Foreground="#9AA6BC"
-                                    ToolTip="解除綁定 #1（還原原大小）"
-                                    Click="BtnClear1_Click"/>
-                        </StackPanel>
-                    </Border>
+                    <!-- Dynamic Expandable Slots Container (1..6 slots) -->
+                    <StackPanel x:Name="SlotsPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
 
-                    <!-- Slot 2 Explicit Picker & Toggle -->
-                    <Border x:Name="Slot2Box" Style="{StaticResource SlotGroupBorder}">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Style="{StaticResource MiniBtn}"
-                                    Content="選 #2"
-                                    Padding="6,3"
-                                    ToolTip="挑選特定遊戲視窗 #2"
-                                    Click="BtnPick2_Click"/>
-                            <Button x:Name="BtnToggle2"
-                                    Style="{StaticResource MiniBtn}"
-                                    MinWidth="84" MaxWidth="140"
-                                    Padding="7,3"
-                                    ToolTip="單獨縮進角落 / 還原操作視窗 #2"
-                                    Click="BtnToggle2_Click">
-                                <TextBlock x:Name="TxtSlot2"
-                                           Text="未選擇"
-                                           Foreground="#7FE0B0"
-                                           FontWeight="SemiBold"
-                                           TextTrimming="CharacterEllipsis"/>
-                            </Button>
-                            <Button Style="{StaticResource MiniBtn}"
-                                    Content="✕"
-                                    Padding="4,3"
-                                    Foreground="#9AA6BC"
-                                    ToolTip="解除綁定 #2（還原原大小）"
-                                    Click="BtnClear2_Click"/>
-                        </StackPanel>
-                    </Border>
+                    <!-- Add Slot Button (+ expand for multi-window) -->
+                    <Button x:Name="BtnAddSlot"
+                            Style="{StaticResource MiniBtn}"
+                            Content="＋"
+                            FontWeight="Bold"
+                            Foreground="#A5D8FF"
+                            Padding="6,4"
+                            Margin="2,0,2,0"
+                            ToolTip="新增一個視窗槽位（最多支援 6 個，單開免佔空間、多開一鍵擴充）"
+                            Click="BtnAddSlot_Click"/>
 
                     <!-- Shrink All -->
                     <Button x:Name="BtnShrinkAll"
@@ -170,9 +126,9 @@
                             Background="#2D6CDF"
                             BorderBrush="#4A86F5"
                             FontWeight="SemiBold"
-                            Margin="4,0,2,0"
+                            Margin="3,0,2,0"
                             Content="📥 縮到角落 (Alt+Q)"
-                            ToolTip="把兩個視窗推到右下角只露極小一角（不縮小原視窗、不暫停！）；點那小角立刻彈回原大小操作"
+                            ToolTip="把已選擇的視窗推到右下角只露極小一角（不縮小原視窗、不暫停！）；點小角立刻彈回原大小操作"
                             Click="BtnShrinkAll_Click"/>
 
                     <!-- Countdown Timer Pill (Green=Idle/Paused, Yellow=Running, Red=Time Up) -->
@@ -214,7 +170,7 @@
                     <ToggleButton x:Name="TglSettings"
                                   Style="{StaticResource MiniToggle}"
                                   Content="⚙"
-                                  ToolTip="調整極小角落尺寸或切換模式"
+                                  ToolTip="調整極小角落尺寸、倒數分鐘數與提示音樂"
                                   Checked="TglSettings_Changed"
                                   Unchecked="TglSettings_Changed"/>
 
@@ -223,7 +179,7 @@
                             Content="✕"
                             Foreground="#FF8C8C"
                             Padding="6,4"
-                            ToolTip="關閉工具（自動還原兩個視窗回原本大小位置）"
+                            ToolTip="關閉工具（自動還原所有停靠視窗回原本大小位置）"
                             Click="BtnClose_Click"/>
                 </StackPanel>
             </Border>
@@ -239,10 +195,10 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock Text="模式：" VerticalAlignment="Center" FontSize="11.5" Foreground="#9CA8BE" Margin="0,0,4,0"/>
                         <Button x:Name="BtnModePeekH" Style="{StaticResource MiniBtn}" Content="右下微露(橫)" Padding="7,3"
-                                ToolTip="推薦！原視窗完全不縮尺寸（突破瀏覽器與遊戲最小限制），只露右下角極小兩格，點小格立刻彈回原大小！"
+                                ToolTip="推薦！原視窗完全不縮尺寸（突破瀏覽器與遊戲最小限制），只在右下角橫排露極小格子，點小格立刻彈回原大小！"
                                 Click="BtnModePeekH_Click"/>
                         <Button x:Name="BtnModePeekV" Style="{StaticResource MiniBtn}" Content="右下微露(直)" Padding="7,3"
-                                ToolTip="原視窗不縮尺寸，只在最右下角垂直露兩極小格"
+                                ToolTip="原視窗不縮尺寸，只在最右下角垂直露極小格子"
                                 Click="BtnModePeekV_Click"/>
                         <Button x:Name="BtnModeShrinkV" Style="{StaticResource MiniBtn}" Content="真縮小(上下)" Padding="7,3"
                                 ToolTip="把真實視窗縮小成小視窗上下停靠"
@@ -275,6 +231,7 @@
                                 Margin="6,0,0,0"
                                 Click="BtnRestoreAll_Click"/>
                     </StackPanel>
+
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,6,0,0">
                         <TextBlock Text="倒數時間：" VerticalAlignment="Center" FontSize="11.5" Foreground="#9CA8BE" Margin="0,0,4,0"/>
                         <Button x:Name="BtnTimer3" Style="{StaticResource MiniBtn}" Content="3分" Padding="6,2" Click="BtnTimerPreset_Click" Tag="3"/>
@@ -314,7 +271,7 @@
                     </StackPanel>
 
                     <TextBlock x:Name="TxtHintLine"
-                               Text="倒數規則：已綁定視窗全部縮小自動開始（黃）；中途開窗暫停（綠）；時間到變紅（含右下角小格），開窗處理後自動重置！"
+                               Text="預設單開 1 格最省空間，要雙開／多開點「＋」隨時擴充（最多 6 格），點「✕」自動收縮回單開！"
                                Foreground="#8592A8"
                                FontSize="10.5"
                                Margin="0,5,0,0"/>

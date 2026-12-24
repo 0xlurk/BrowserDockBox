@@ -10,17 +10,23 @@ public partial class ClickOverlayWindow : Window
 {
     public event Action? Clicked;
     private readonly Color _accentColor;
-    private readonly string _normalLabel;
+    private string _normalLabel;
     private bool _isAlertRed = false;
     private bool _isHovered = false;
 
-    public ClickOverlayWindow(string label, bool isSlot1)
+    public ClickOverlayWindow(string label, Color accentColor)
     {
         InitializeComponent();
         _normalLabel = label;
-        _accentColor = isSlot1 ? Color.FromRgb(74, 134, 245) : Color.FromRgb(63, 185, 132);
+        _accentColor = accentColor;
         TxtHint.Text = _normalLabel;
         ApplyCurrentStyle();
+    }
+
+    public void UpdateLabel(string label)
+    {
+        _normalLabel = label;
+        TxtHint.Text = _isAlertRed ? $"⏰ {_normalLabel}" : _normalLabel;
     }
 
     public void SetAlertRed(bool isRed)

@@ -1,0 +1,16 @@
+# Build artifacts & local machine paths (NEVER commit)
+bin/
+obj/
+publish/
+
+# Local shortcut & user settings
+*.lnk
+dock_config.json
+
+# IDE / OS files
+.vs/
+.vscode/
+*.user
+*.suo
+Thumbs.db
+.DS_Store

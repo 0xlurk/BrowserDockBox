@@ -1,0 +1,40 @@
+<Window x:Class="BrowserDockBox.WindowPickerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="選擇要綁定的視窗"
+        Width="520" Height="400"
+        WindowStartupLocation="CenterOwner"
+        Background="#181A20"
+        Foreground="#E8ECF2"
+        ResizeMode="CanResizeWithGrip">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock x:Name="TxtHeader" Text="請選擇要放入小框框的視窗（Edge / Chrome 會優先排在最上面）：" FontSize="13" Foreground="#CBD5E1"/>
+        </StackPanel>
+
+        <ListBox x:Name="LstWindows"
+                 Grid.Row="1"
+                 Background="#111318"
+                 Foreground="#E8ECF2"
+                 BorderBrush="#323846"
+                 BorderThickness="1"
+                 FontSize="13"
+                 DisplayMemberPath="DisplayName"
+                 MouseDoubleClick="LstWindows_MouseDoubleClick"/>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button Content="🔄 重新整理" Padding="10,5" Margin="0,0,8,0" Click="BtnRefresh_Click"
+                    Background="#262A34" Foreground="#E8ECF2" BorderBrush="#3A4252"/>
+            <Button Content="確定綁定" Padding="14,5" Margin="0,0,8,0" Click="BtnOk_Click"
+                    Background="#2D6CDF" Foreground="#FFFFFF" BorderBrush="#4A86F5" FontWeight="SemiBold"/>
+            <Button Content="取消" Padding="12,5" Click="BtnCancel_Click"
+                    Background="#262A34" Foreground="#CBD5E1" BorderBrush="#3A4252"/>
+        </StackPanel>
+    </Grid>
+</Window>

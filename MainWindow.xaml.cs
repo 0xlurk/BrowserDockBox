@@ -58,6 +58,8 @@ public partial class MainWindow : Window
     private IntPtr _selfHwnd = IntPtr.Zero;
     private HwndSource? _hwndSource;
     private bool _isInitializing = true;
+    private bool _isModalDialogOpen = false;
+    private bool _isDragging = false;
 
     private TimerState _timerState = TimerState.Idle;
     private TimeSpan _remaining;
@@ -106,6 +108,7 @@ public partial class MainWindow : Window
         {
             _syncTimer.Start();
             _countdownTimer.Start();
+            EnsureAlwaysOnTop(includeSelf: true);
         };
 
         _isInitializing = false;
@@ -221,6 +224,47 @@ public partial class MainWindow : Window
 
         // Global hotkey Alt+Q to dock all bound windows back to corner
         NativeMethods.RegisterHotKey(_selfHwnd, HOTKEY_ID, NativeMethods.MOD_ALT, NativeMethods.VK_Q);
+        EnsureAlwaysOnTop(includeSelf: true);
+    }
+
+    private bool HasOpenDropdown()
+    {
+        return CmbPeekSize.IsDropDownOpen || CmbSoundTrack.IsDropDownOpen;
+    }
+
+    private void EnsureAlwaysOnTop(bool includeSelf)
+    {
+        if (!_config.Topmost) return;
+
+        // 1. Keep docked windows & overlays in ascending slot Z-order
+        foreach (var slot in _slots)
+        {
+            if (slot.IsDocked && slot.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(slot.TargetHwnd))
+            {
+                NativeMethods.SetTopmost(slot.TargetHwnd, true);
+            }
+        }
+
+        foreach (var slot in _slots)
+        {
+            if (slot.IsDocked)
+            {
+                slot.ClickOverlay?.EnsureAboveShrunkWindow(true);
+            }
+        }
+
+        // 2. Keep the main control bar on the very top without stealing focus
+        if (includeSelf && _selfHwnd != IntPtr.Zero && !_isModalDialogOpen && !_isDragging && !HasOpenDropdown())
+        {
+            if (!Topmost) Topmost = true;
+            NativeMethods.SetTopmost(_selfHwnd, true);
+        }
+    }
+
+    private void Window_Deactivated(object? sender, EventArgs e)
+    {
+        if (!_config.Topmost || _isModalDialogOpen || _isDragging) return;
+        Dispatcher.BeginInvoke(new Action(() => EnsureAlwaysOnTop(includeSelf: true)), DispatcherPriority.Background);
     }
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -286,7 +330,7 @@ public partial class MainWindow : Window
     {
         if (_slots.Any(s => s != slot && s.TargetHwnd == win.Handle))
         {
-            MessageBox.Show("這個視窗已經綁定在其他槽位了，請選擇不同的視窗。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowModalInfo("這個視窗已經綁定在其他槽位了，請選擇不同的視窗。", "提示");
             return false;
         }
 
@@ -499,7 +543,7 @@ public partial class MainWindow : Window
             {
                 NativeMethods.SetWindowPos(
                     slot.TargetHwnd,
-                    _config.Topmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
+                    _config.Topmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_NOTOPMOST,
                     0, 0, 0, 0,
                     NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
             }
@@ -509,8 +553,27 @@ public partial class MainWindow : Window
         {
             if (slot.IsDocked)
             {
-                slot.ClickOverlay?.EnsureAboveShrunkWindow();
+                slot.ClickOverlay?.EnsureAboveShrunkWindow(_config.Topmost);
             }
+        }
+
+        if (_selfHwnd != IntPtr.Zero && !_isModalDialogOpen && !_isDragging && !HasOpenDropdown())
+        {
+            NativeMethods.SetTopmost(_selfHwnd, _config.Topmost);
+        }
+    }
+
+    private void ShowModalInfo(string message, string title)
+    {
+        _isModalDialogOpen = true;
+        try
+        {
+            MessageBox.Show(this, message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        finally
+        {
+            _isModalDialogOpen = false;
+            EnsureAlwaysOnTop(includeSelf: true);
         }
     }
 
@@ -531,7 +594,7 @@ public partial class MainWindow : Window
         var validSlots = _slots.Where(s => s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd)).ToList();
         if (validSlots.Count == 0)
         {
-            MessageBox.Show("請先點「選 #1」挑選要縮小掛機的視窗（多開可點「＋」新增槽位）。", "尚未選擇視窗", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowModalInfo("請先點「選 #1」挑選要縮小掛機的視窗（多開可點「＋」新增槽位）。", "尚未選擇視窗");
             return;
         }
 
@@ -555,7 +618,10 @@ public partial class MainWindow : Window
 
         if (slot.ClickOverlay == null)
         {
-            var overlay = new ClickOverlayWindow(label, GetSlotAccent(Math.Max(0, idx)));
+            var overlay = new ClickOverlayWindow(label, GetSlotAccent(Math.Max(0, idx)))
+            {
+                Topmost = _config.Topmost
+            };
             overlay.Clicked += () => RestoreSlot(slot);
             overlay.SetAlertRed(_timerState == TimerState.Expired);
             overlay.PositionOverPhysicalRect(targetRect, this);
@@ -567,7 +633,7 @@ public partial class MainWindow : Window
             slot.ClickOverlay.UpdateLabel(label);
             slot.ClickOverlay.SetAlertRed(_timerState == TimerState.Expired);
             slot.ClickOverlay.PositionOverPhysicalRect(targetRect, this);
-            slot.ClickOverlay.EnsureAboveShrunkWindow();
+            slot.ClickOverlay.EnsureAboveShrunkWindow(_config.Topmost);
         }
     }
 
@@ -583,12 +649,21 @@ public partial class MainWindow : Window
     private bool PickWindowForSlot(BoundSlot slot)
     {
         int num = _slots.IndexOf(slot) + 1;
-        var dlg = new WindowPickerDialog($"#{num}", _selfHwnd) { Owner = this };
-        if (dlg.ShowDialog() == true && dlg.SelectedWindow != null)
+        _isModalDialogOpen = true;
+        try
         {
-            return BindSlot(slot, dlg.SelectedWindow);
+            var dlg = new WindowPickerDialog($"#{num}", _selfHwnd) { Owner = this };
+            if (dlg.ShowDialog() == true && dlg.SelectedWindow != null)
+            {
+                return BindSlot(slot, dlg.SelectedWindow);
+            }
+            return false;
         }
-        return false;
+        finally
+        {
+            _isModalDialogOpen = false;
+            EnsureAlwaysOnTop(includeSelf: true);
+        }
     }
 
     private void ToggleSlot(BoundSlot slot)
@@ -637,6 +712,14 @@ public partial class MainWindow : Window
             RepositionDockedSlots();
             EvaluateTimerState();
         }
+
+        // Periodically reinforce Always-on-Top without interfering with tooltips or dropdowns
+        if (_config.Topmost && !_isModalDialogOpen && !_isDragging && !HasOpenDropdown())
+        {
+            bool lostTopmost = _selfHwnd != IntPtr.Zero && !NativeMethods.IsWindowTopmost(_selfHwnd);
+            bool needSelfRaise = lostTopmost || !IsMouseOver;
+            EnsureAlwaysOnTop(includeSelf: needSelfRaise);
+        }
     }
 
     // --- Event Handlers ---
@@ -645,11 +728,21 @@ public partial class MainWindow : Window
     {
         if (e.ButtonState == MouseButtonState.Pressed)
         {
-            DragMove();
+            _isDragging = true;
+            try
+            {
+                DragMove();
+            }
+            finally
+            {
+                _isDragging = false;
+            }
+
             if (!IsCornerPeekMode)
             {
                 RepositionDockedSlots();
             }
+            EnsureAlwaysOnTop(includeSelf: true);
         }
     }
 
@@ -659,17 +752,32 @@ public partial class MainWindow : Window
 
         // Open picker immediately when clicking "+" so adding a 2nd/3rd window takes just 1 step!
         int nextNum = _slots.Count + 1;
-        var dlg = new WindowPickerDialog($"#{nextNum}", _selfHwnd) { Owner = this };
-        if (dlg.ShowDialog() == true && dlg.SelectedWindow != null)
+        _isModalDialogOpen = true;
+        WindowInfo? picked = null;
+        try
         {
-            if (_slots.Any(s => s.TargetHwnd == dlg.SelectedWindow.Handle))
+            var dlg = new WindowPickerDialog($"#{nextNum}", _selfHwnd) { Owner = this };
+            if (dlg.ShowDialog() == true)
             {
-                MessageBox.Show("這個視窗已經綁定在清單中了，請選擇其他視窗。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                picked = dlg.SelectedWindow;
+            }
+        }
+        finally
+        {
+            _isModalDialogOpen = false;
+            EnsureAlwaysOnTop(includeSelf: true);
+        }
+
+        if (picked != null)
+        {
+            if (_slots.Any(s => s.TargetHwnd == picked.Handle))
+            {
+                ShowModalInfo("這個視窗已經綁定在清單中了，請選擇其他視窗。", "提示");
                 return;
             }
 
             var newSlot = AddNewSlotControl();
-            BindSlot(newSlot, dlg.SelectedWindow);
+            BindSlot(newSlot, picked);
         }
     }
 
@@ -1000,8 +1108,17 @@ public partial class MainWindow : Window
     private void TglTopmost_Changed(object sender, RoutedEventArgs e)
     {
         if (_isInitializing) return;
-        Topmost = TglTopmost.IsChecked == true;
-        _config.Topmost = Topmost;
+        bool enableTopmost = TglTopmost.IsChecked == true;
+        Topmost = enableTopmost;
+        _config.Topmost = enableTopmost;
+        _config.Save();
+
+        if (_selfHwnd != IntPtr.Zero)
+        {
+            NativeMethods.SetTopmost(_selfHwnd, enableTopmost);
+        }
+
+        EnforceDockZOrder();
         RepositionDockedSlots();
     }
 

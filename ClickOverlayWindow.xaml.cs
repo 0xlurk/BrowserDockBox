@@ -79,14 +79,15 @@ public partial class ClickOverlayWindow : Window
         Height = Math.Max(28, rect.Height * scaleY);
     }
 
-    public void EnsureAboveShrunkWindow()
+    public void EnsureAboveShrunkWindow(bool topmost = true)
     {
+        Topmost = topmost;
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
         {
             NativeMethods.SetWindowPos(
                 hwnd,
-                NativeMethods.HWND_TOPMOST,
+                topmost ? NativeMethods.HWND_TOPMOST : NativeMethods.HWND_TOP,
                 0, 0, 0, 0,
                 NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
         }

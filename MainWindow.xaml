@@ -8,7 +8,9 @@
         WindowStyle="None"
         AllowsTransparency="False"
         ResizeMode="NoResize"
+        Topmost="True"
         LocationChanged="Window_LocationChanged"
+        Deactivated="Window_Deactivated"
         Closing="Window_Closing">
 
     <Window.Resources>
@@ -161,10 +163,20 @@
                                   Style="{StaticResource MiniToggle}"
                                   Content="🔔"
                                   Padding="5,4"
-                                  Margin="1,0,2,0"
+                                  Margin="1,0,1,0"
                                   ToolTip="開啟 / 關閉時間到提示音（點 ⚙ 可選曲與試聽）"
                                   Checked="TglSound_Changed"
                                   Unchecked="TglSound_Changed"/>
+
+                    <!-- Always on Top quick toggle -->
+                    <ToggleButton x:Name="TglTopmost"
+                                  Style="{StaticResource MiniToggle}"
+                                  Content="📌"
+                                  Padding="5,4"
+                                  Margin="1,0,2,0"
+                                  ToolTip="Always on Top：永遠保持工具列與停靠小格在最上層"
+                                  Checked="TglTopmost_Changed"
+                                  Unchecked="TglTopmost_Changed"/>
 
                     <!-- Settings Toggle -->
                     <ToggleButton x:Name="TglSettings"
@@ -217,18 +229,10 @@
                             <ComboBoxItem Content="偏大 220×120" Tag="220,120"/>
                         </ComboBox>
 
-                        <ToggleButton x:Name="TglTopmost"
-                                      Style="{StaticResource MiniToggle}"
-                                      Content="📌 置頂"
-                                      Padding="7,3"
-                                      Margin="8,0,0,0"
-                                      Checked="TglTopmost_Changed"
-                                      Unchecked="TglTopmost_Changed"/>
-
                         <Button Style="{StaticResource MiniBtn}"
                                 Content="全部還原"
                                 Padding="7,3"
-                                Margin="6,0,0,0"
+                                Margin="8,0,0,0"
                                 Click="BtnRestoreAll_Click"/>
                     </StackPanel>
 

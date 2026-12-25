@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="選擇要綁定的視窗"
         Width="520" Height="400"
+        Topmost="True"
         WindowStartupLocation="CenterOwner"
         Background="#181A20"
         Foreground="#E8ECF2"

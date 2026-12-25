@@ -48,6 +48,9 @@ internal static class NativeMethods
     public const uint SWP_NOACTIVATE = 0x0010;
     public const uint SWP_SHOWWINDOW = 0x0040;
 
+    public const int GWL_EXSTYLE = -20;
+    public const int WS_EX_TOPMOST = 0x00000008;
+
     public const int SW_MAXIMIZE = 3;
     public const int SW_RESTORE = 9;
     public const int SW_SHOW = 5;
@@ -133,6 +136,31 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+    private static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtr")]
+    private static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    public static bool IsWindowTopmost(IntPtr hWnd)
+    {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
+        long style = IntPtr.Size == 8
+            ? GetWindowLongPtr64(hWnd, GWL_EXSTYLE).ToInt64()
+            : GetWindowLong32(hWnd, GWL_EXSTYLE);
+        return (style & WS_EX_TOPMOST) != 0;
+    }
+
+    public static void SetTopmost(IntPtr hWnd, bool topmost)
+    {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
+        SetWindowPos(
+            hWnd,
+            topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
+            0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 
     [DllImport("user32.dll")]
     public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -259,7 +287,7 @@ internal static class NativeMethods
 
         SetWindowPos(
             hWnd,
-            topmost ? HWND_TOPMOST : HWND_TOP,
+            topmost ? HWND_TOPMOST : HWND_NOTOPMOST,
             x, y, 0, 0,
             SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
@@ -286,6 +314,6 @@ internal static class NativeMethods
         {
             ShowWindow(hWnd, SW_SHOWNOACTIVATE);
         }
-        SetWindowPos(hWnd, topmost ? HWND_TOPMOST : HWND_TOP, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(hWnd, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 }

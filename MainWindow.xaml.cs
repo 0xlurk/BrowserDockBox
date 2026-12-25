@@ -284,7 +284,7 @@ public partial class MainWindow : Window
     {
         if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == HOTKEY_ID)
         {
-            DockAllBound();
+            ToggleDockAllBound();
             handled = true;
         }
         return IntPtr.Zero;
@@ -326,7 +326,23 @@ public partial class MainWindow : Window
         SetActiveBtn(BtnModePeekV, _config.LayoutMode == 1);
         SetActiveBtn(BtnModeShrinkV, _config.LayoutMode == 3 || _config.LayoutMode == 2);
 
-        BtnShrinkAll.Content = IsCornerPeekMode ? "📥 縮到角落 (Alt+Q)" : "📥 全部縮小 (Alt+Q)";
+        UpdateToggleAllButtonUI();
+    }
+
+    private void UpdateToggleAllButtonUI()
+    {
+        if (AreAllBoundWindowsDocked())
+        {
+            BtnShrinkAll.Content = "📤 全部打開 (Alt+Q)";
+            BtnShrinkAll.Background = new SolidColorBrush(Color.FromRgb(29, 118, 88));
+            BtnShrinkAll.BorderBrush = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+        }
+        else
+        {
+            BtnShrinkAll.Content = IsCornerPeekMode ? "📥 縮到角落 (Alt+Q)" : "📥 全部縮小 (Alt+Q)";
+            BtnShrinkAll.Background = new SolidColorBrush(Color.FromRgb(45, 108, 223));
+            BtnShrinkAll.BorderBrush = new SolidColorBrush(Color.FromRgb(74, 134, 245));
+        }
     }
 
     private static void SetActiveBtn(Button btn, bool active)
@@ -602,6 +618,29 @@ public partial class MainWindow : Window
         EvaluateTimerState();
     }
 
+    private void ToggleDockAllBound()
+    {
+        var validSlots = _slots.Where(s => s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd)).ToList();
+        if (validSlots.Count == 0)
+        {
+            ShowModalInfo("請先點「選 #1」挑選要縮小掛機的視窗（多開可點「＋」新增槽位）。", "尚未選擇視窗");
+            return;
+        }
+
+        if (validSlots.All(s => s.IsDocked))
+        {
+            foreach (var slot in validSlots)
+            {
+                RestoreSlot(slot);
+            }
+            EnsureAlwaysOnTop(includeSelf: true);
+        }
+        else
+        {
+            DockSlotsCore(validSlots);
+        }
+    }
+
     private void DockAllBound()
     {
         var validSlots = _slots.Where(s => s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd)).ToList();
@@ -794,7 +833,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void BtnShrinkAll_Click(object sender, RoutedEventArgs e) => DockAllBound();
+    private void BtnShrinkAll_Click(object sender, RoutedEventArgs e) => ToggleDockAllBound();
 
     private void BtnRestoreAll_Click(object sender, RoutedEventArgs e)
     {
@@ -858,6 +897,7 @@ public partial class MainWindow : Window
             _timerState = TimerState.Idle;
             SyncOverlayAlertColor();
             UpdateTimerUI();
+            UpdateToggleAllButtonUI();
             return;
         }
 
@@ -897,6 +937,7 @@ public partial class MainWindow : Window
 
         SyncOverlayAlertColor();
         UpdateTimerUI();
+        UpdateToggleAllButtonUI();
     }
 
     private void CountdownTimer_Tick(object? sender, EventArgs e)

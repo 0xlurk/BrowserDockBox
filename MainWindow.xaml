@@ -132,7 +132,7 @@
                             ToolTip="一鍵啟動並歸位預設視窗（未開自動開啟，已開自動對齊並綁定）"
                             Click="BtnLaunchPresets_Click"/>
 
-                    <!-- Shrink All -->
+                    <!-- Shrink / Restore All Toggle -->
                     <Button x:Name="BtnShrinkAll"
                             Style="{StaticResource MiniBtn}"
                             Background="#2D6CDF"
@@ -140,7 +140,7 @@
                             FontWeight="SemiBold"
                             Margin="3,0,2,0"
                             Content="📥 縮到角落 (Alt+Q)"
-                            ToolTip="把已選擇的視窗推到右下角只露極小一角（不縮小原視窗、不暫停！）；點小角立刻彈回原大小操作"
+                            ToolTip="一鍵來回循環：展開時全部縮到角落；已全縮時再點一次全部打開回原位置（Alt+Q 同樣可切換）"
                             Click="BtnShrinkAll_Click"/>
 
                     <!-- Countdown Timer Pill (Green=Idle/Paused, Yellow=Running, Red=Time Up) -->

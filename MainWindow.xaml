@@ -122,6 +122,16 @@
                             ToolTip="新增一個視窗槽位（最多支援 6 個，單開免佔空間、多開一鍵擴充）"
                             Click="BtnAddSlot_Click"/>
 
+                    <!-- Quick Launch / Re-align Presets Button (visible when presets are configured) -->
+                    <Button x:Name="BtnLaunchPresets"
+                            Style="{StaticResource MiniBtn}"
+                            Content="🚀"
+                            Visibility="Collapsed"
+                            Padding="6,4"
+                            Margin="1,0,2,0"
+                            ToolTip="一鍵啟動並歸位預設視窗（未開自動開啟，已開自動對齊並綁定）"
+                            Click="BtnLaunchPresets_Click"/>
+
                     <!-- Shrink All -->
                     <Button x:Name="BtnShrinkAll"
                             Style="{StaticResource MiniBtn}"
@@ -272,6 +282,34 @@
                         <Button x:Name="BtnVolLow" Style="{StaticResource MiniBtn}" Content="輕" Padding="6,2" Click="BtnVolume_Click" Tag="0.35"/>
                         <Button x:Name="BtnVolMid" Style="{StaticResource MiniBtn}" Content="中" Padding="6,2" Click="BtnVolume_Click" Tag="0.65"/>
                         <Button x:Name="BtnVolHigh" Style="{StaticResource MiniBtn}" Content="大" Padding="6,2" Click="BtnVolume_Click" Tag="0.95"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,6,0,0">
+                        <TextBlock Text="一鍵啟動：" VerticalAlignment="Center" FontSize="11.5" Foreground="#9CA8BE" Margin="0,0,4,0"/>
+                        <CheckBox x:Name="ChkAutoLaunchPresets"
+                                  Content="開啟雙開器時自動開窗並綁定"
+                                  Foreground="#D5DCE8"
+                                  FontSize="11.5"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,8,0"
+                                  Checked="ChkAutoLaunchPresets_Changed"
+                                  Unchecked="ChkAutoLaunchPresets_Changed"/>
+                        <Button Style="{StaticResource MiniBtn}"
+                                Content="🚀 立即就位"
+                                Padding="7,2"
+                                ToolTip="立刻啟動預設視窗（已開則直接定位並綁定）"
+                                Click="BtnLaunchPresets_Click"/>
+                        <Button Style="{StaticResource MiniBtn}"
+                                Content="💾 記住目前位置"
+                                Padding="7,2"
+                                ToolTip="將目前已綁定視窗的位置與大小更新到預設啟動配置"
+                                Click="BtnSavePresets_Click"/>
+                        <TextBlock x:Name="TxtPresetSummary"
+                                   Text=""
+                                   VerticalAlignment="Center"
+                                   FontSize="11"
+                                   Foreground="#6EE7B7"
+                                   Margin="6,0,0,0"/>
                     </StackPanel>
 
                     <TextBlock x:Name="TxtHintLine"

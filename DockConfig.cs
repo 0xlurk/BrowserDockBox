@@ -1,8 +1,23 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 
 namespace BrowserDockBox;
+
+public class PresetSlotConfig
+{
+    public string ProcessName { get; set; } = "";
+    public string ExecutablePath { get; set; } = "";
+    public string ProfileDirectory { get; set; } = "";
+    public string Url { get; set; } = "";
+    public string TitleKeyword { get; set; } = "";
+    public int Left { get; set; }
+    public int Top { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public bool Maximized { get; set; } = false;
+}
 
 public class DockConfig
 {
@@ -32,6 +47,10 @@ public class DockConfig
     public bool SoundEnabled { get; set; } = true;
     public string SoundTrackId { get; set; } = "short_chime";
     public double SoundVolume { get; set; } = 0.65;
+
+    // Auto-launch / auto-bind preset windows on startup
+    public bool AutoLaunchPresetsOnStartup { get; set; } = false;
+    public List<PresetSlotConfig> PresetSlots { get; set; } = new();
 
     private static string ConfigPath => Path.Combine(AppContext.BaseDirectory, "dock_config.json");
 

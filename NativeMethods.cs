@@ -316,4 +316,37 @@ internal static class NativeMethods
         }
         SetWindowPos(hWnd, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
+
+    public static void SetWindowBounds(IntPtr hWnd, int x, int y, int width, int height, bool maximized = false)
+    {
+        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
+
+        if (IsIconic(hWnd) || IsZoomed(hWnd))
+        {
+            ShowWindow(hWnd, SW_RESTORE);
+        }
+
+        if (width >= 200 && height >= 150)
+        {
+            SetWindowPos(hWnd, HWND_TOP, x, y, width, height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        }
+
+        if (maximized)
+        {
+            ShowWindow(hWnd, SW_MAXIMIZE);
+        }
+    }
+
+    public static string TryGetProcessExecutablePath(int pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            return proc.MainModule?.FileName ?? "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
 }

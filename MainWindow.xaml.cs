@@ -1,6 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -60,6 +63,7 @@ public partial class MainWindow : Window
     private bool _isInitializing = true;
     private bool _isModalDialogOpen = false;
     private bool _isDragging = false;
+    private bool _isRunningPresets = false;
 
     private TimerState _timerState = TimerState.Idle;
     private TimeSpan _remaining;
@@ -97,6 +101,10 @@ public partial class MainWindow : Window
         SelectSoundTrackCombo(_config.SoundTrackId);
         HighlightVolumeButtons();
 
+        // Initialize preset controls
+        ChkAutoLaunchPresets.IsChecked = _config.AutoLaunchPresetsOnStartup;
+        RefreshPresetUI();
+
         _syncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
         _syncTimer.Tick += SyncTimer_Tick;
 
@@ -104,11 +112,16 @@ public partial class MainWindow : Window
         _countdownTimer.Tick += CountdownTimer_Tick;
 
         SourceInitialized += MainWindow_SourceInitialized;
-        Loaded += (_, _) =>
+        Loaded += async (_, _) =>
         {
             _syncTimer.Start();
             _countdownTimer.Start();
             EnsureAlwaysOnTop(includeSelf: true);
+
+            if (_config.AutoLaunchPresetsOnStartup && _config.PresetSlots.Count > 0)
+            {
+                await RunPresetsAsync();
+            }
         };
 
         _isInitializing = false;
@@ -1127,6 +1140,450 @@ public partial class MainWindow : Window
         if (_isInitializing || WindowState != WindowState.Normal) return;
         _config.Left = Left;
         _config.Top = Top;
+    }
+
+    // --- One-Click Preset Launch / Align / Bind ---
+
+    private void RefreshPresetUI()
+    {
+        int count = _config.PresetSlots?.Count ?? 0;
+        BtnLaunchPresets.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TxtPresetSummary.Text = count > 0 ? $"已設定 {count} 組預設" : "尚未設定預設";
+    }
+
+    private void ChkAutoLaunchPresets_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing) return;
+        _config.AutoLaunchPresetsOnStartup = ChkAutoLaunchPresets.IsChecked == true;
+        _config.Save();
+    }
+
+    private async void BtnLaunchPresets_Click(object sender, RoutedEventArgs e)
+    {
+        await RunPresetsAsync();
+    }
+
+    private void BtnSavePresets_Click(object sender, RoutedEventArgs e)
+    {
+        var boundSlots = _slots
+            .Where(s => s.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(s.TargetHwnd))
+            .ToList();
+
+        if (boundSlots.Count == 0)
+        {
+            ShowModalInfo("請先綁定至少一個視窗，再點「記住目前位置」。", "尚無綁定視窗");
+            return;
+        }
+
+        var oldPresets = _config.PresetSlots ?? new List<PresetSlotConfig>();
+        var newPresets = new List<PresetSlotConfig>();
+
+        for (int i = 0; i < boundSlots.Count; i++)
+        {
+            var slot = boundSlots[i];
+            NativeMethods.GetWindowThreadProcessId(slot.TargetHwnd, out uint pid);
+            string procName = "";
+            try
+            {
+                using var proc = Process.GetProcessById((int)pid);
+                procName = proc.ProcessName;
+            }
+            catch { }
+
+            string exePath = NativeMethods.TryGetProcessExecutablePath((int)pid);
+            string title = NativeMethods.GetTitle(slot.TargetHwnd);
+
+            NativeMethods.RECT rect;
+            bool isMax;
+            if (slot.IsDocked && slot.SavedNormalRect.HasValue)
+            {
+                rect = slot.SavedNormalRect.Value;
+                isMax = slot.WasMaximized;
+            }
+            else
+            {
+                isMax = NativeMethods.IsZoomed(slot.TargetHwnd);
+                NativeMethods.GetWindowRect(slot.TargetHwnd, out rect);
+            }
+
+            // Preserve existing URL / Profile / TitleKeyword if matching same slot & process
+            PresetSlotConfig? prev = null;
+            if (i < oldPresets.Count &&
+                string.Equals(oldPresets[i].ProcessName, procName, StringComparison.OrdinalIgnoreCase))
+            {
+                prev = oldPresets[i];
+            }
+            else
+            {
+                prev = oldPresets.FirstOrDefault(p =>
+                    string.Equals(p.ProcessName, procName, StringComparison.OrdinalIgnoreCase) &&
+                    !newPresets.Any(np => ReferenceEquals(np, p)));
+            }
+
+            var preset = new PresetSlotConfig
+            {
+                ProcessName = procName,
+                ExecutablePath = !string.IsNullOrWhiteSpace(exePath) ? exePath : (prev?.ExecutablePath ?? ""),
+                ProfileDirectory = prev?.ProfileDirectory ?? "",
+                Url = prev?.Url ?? "",
+                TitleKeyword = !string.IsNullOrWhiteSpace(prev?.TitleKeyword)
+                    ? prev!.TitleKeyword
+                    : ExtractDefaultTitleKeyword(title),
+                Left = rect.Left,
+                Top = rect.Top,
+                Width = rect.Width,
+                Height = rect.Height,
+                Maximized = isMax
+            };
+
+            newPresets.Add(preset);
+        }
+
+        _config.PresetSlots = newPresets;
+        _config.AutoLaunchPresetsOnStartup = true;
+        _isInitializing = true;
+        ChkAutoLaunchPresets.IsChecked = true;
+        _isInitializing = false;
+        _config.Save();
+        RefreshPresetUI();
+
+        ShowModalInfo($"已記住 {newPresets.Count} 個視窗的位置與大小，下次開啟雙開器會自動就位並綁定！", "預設已更新");
+    }
+
+    private static string ExtractDefaultTitleKeyword(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return "";
+        int dashIdx = title.IndexOf(" - ", StringComparison.Ordinal);
+        string core = dashIdx > 0 ? title.Substring(0, dashIdx).Trim() : title.Trim();
+        return core.Length > 24 ? core.Substring(0, 24) : core;
+    }
+
+    private WindowInfo? FindMatchingExistingWindow(PresetSlotConfig preset, HashSet<IntPtr> excludedHandles)
+    {
+        var all = NativeMethods.ListTopLevelWindows(_selfHwnd);
+        foreach (var w in all)
+        {
+            if (excludedHandles.Contains(w.Handle)) continue;
+            if (!string.IsNullOrWhiteSpace(preset.ProcessName) &&
+                !string.Equals(w.ProcessName, preset.ProcessName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(preset.TitleKeyword))
+            {
+                if (w.Title.IndexOf(preset.TitleKeyword, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+            }
+
+            if (NativeMethods.GetWindowRect(w.Handle, out var rect) && rect.Width >= 200 && rect.Height >= 150)
+            {
+                return w;
+            }
+        }
+        return null;
+    }
+
+    private static string BuildBrowserLaunchArgs(PresetSlotConfig preset)
+    {
+        var parts = new List<string>();
+        bool isChromium = preset.ProcessName.Equals("chrome", StringComparison.OrdinalIgnoreCase) ||
+                          preset.ProcessName.Equals("msedge", StringComparison.OrdinalIgnoreCase) ||
+                          preset.ProcessName.Equals("brave", StringComparison.OrdinalIgnoreCase);
+
+        if (isChromium)
+        {
+            parts.Add("--new-window");
+            if (!string.IsNullOrWhiteSpace(preset.ProfileDirectory))
+            {
+                parts.Add($"--profile-directory=\"{preset.ProfileDirectory}\"");
+            }
+            if (!preset.Maximized && preset.Width >= 200 && preset.Height >= 150)
+            {
+                parts.Add($"--window-position={preset.Left},{preset.Top}");
+                parts.Add($"--window-size={preset.Width},{preset.Height}");
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(preset.Url))
+        {
+            parts.Add($"\"{preset.Url}\"");
+        }
+
+        return string.Join(" ", parts);
+    }
+
+    private static string ResolveExecutablePath(PresetSlotConfig preset)
+    {
+        if (!string.IsNullOrWhiteSpace(preset.ExecutablePath) && File.Exists(preset.ExecutablePath))
+        {
+            return preset.ExecutablePath;
+        }
+
+        string proc = (preset.ProcessName ?? "").ToLowerInvariant();
+        string[] candidates = proc switch
+        {
+            "chrome" => new[]
+            {
+                @"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                @"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Google\Chrome\Application\chrome.exe")
+            },
+            "msedge" => new[]
+            {
+                @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                @"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
+            },
+            _ => Array.Empty<string>()
+        };
+
+        foreach (var path in candidates)
+        {
+            if (File.Exists(path)) return path;
+        }
+
+        return preset.ExecutablePath ?? "";
+    }
+
+    private async Task RunPresetsAsync()
+    {
+        if (_isRunningPresets) return;
+        var presets = _config.PresetSlots;
+        if (presets == null || presets.Count == 0) return;
+
+        _isRunningPresets = true;
+        BtnLaunchPresets.IsEnabled = false;
+        BtnLaunchPresets.Content = "⏳";
+
+        try
+        {
+            int count = Math.Min(presets.Count, MaxSlots);
+            while (_slots.Count < count)
+            {
+                AddNewSlotControl();
+            }
+
+            // Track handles already claimed by slots during this pass
+            var claimedHandles = new HashSet<IntPtr>();
+            var pendingLaunches = new List<(int Index, PresetSlotConfig Preset, HashSet<IntPtr> BeforeHandles)>();
+            var newlyBoundForRecheck = new List<(BoundSlot Slot, PresetSlotConfig Preset)>();
+
+            // Pass 1: Match existing open windows first; collect missing ones to launch
+            for (int i = 0; i < count; i++)
+            {
+                var preset = presets[i];
+                var slot = _slots[i];
+
+                // If slot already holds a valid window matching this preset's process, just align it!
+                if (slot.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(slot.TargetHwnd))
+                {
+                    if (!slot.IsDocked)
+                    {
+                        ApplyPresetBoundsAndSave(slot, preset);
+                    }
+                    claimedHandles.Add(slot.TargetHwnd);
+                    continue;
+                }
+
+                var existing = FindMatchingExistingWindow(preset, claimedHandles);
+                if (existing != null)
+                {
+                    BindSlot(slot, existing);
+                    ApplyPresetBoundsAndSave(slot, preset);
+                    claimedHandles.Add(existing.Handle);
+                    continue;
+                }
+
+                // Need to launch a fresh window for this preset
+                var before = new HashSet<IntPtr>(
+                    NativeMethods.ListTopLevelWindows(_selfHwnd)
+                        .Where(w => string.Equals(w.ProcessName, preset.ProcessName, StringComparison.OrdinalIgnoreCase))
+                        .Select(w => w.Handle));
+
+                pendingLaunches.Add((i, preset, before));
+            }
+
+            // Pass 2: Launch missing windows (parallel across different browsers, sequential within same browser)
+            var launchedProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var parallelGroup = new List<(int Index, PresetSlotConfig Preset, HashSet<IntPtr> BeforeHandles)>();
+            var sequentialGroup = new List<(int Index, PresetSlotConfig Preset, HashSet<IntPtr> BeforeHandles)>();
+
+            foreach (var item in pendingLaunches)
+            {
+                if (launchedProcesses.Add(item.Preset.ProcessName))
+                    parallelGroup.Add(item);
+                else
+                    sequentialGroup.Add(item);
+            }
+
+            // Start parallel group all at once
+            var activeWaiters = new List<(int Index, PresetSlotConfig Preset, HashSet<IntPtr> BeforeHandles)>();
+            foreach (var item in parallelGroup)
+            {
+                if (TryLaunchPresetProcess(item.Preset))
+                {
+                    activeWaiters.Add(item);
+                }
+            }
+
+            if (activeWaiters.Count > 0)
+            {
+                await WaitAndBindLaunchedWindowsAsync(activeWaiters, claimedHandles, newlyBoundForRecheck);
+            }
+
+            // Handle any additional windows sharing the same browser process sequentially
+            foreach (var item in sequentialGroup)
+            {
+                var freshBefore = new HashSet<IntPtr>(
+                    NativeMethods.ListTopLevelWindows(_selfHwnd)
+                        .Where(w => string.Equals(w.ProcessName, item.Preset.ProcessName, StringComparison.OrdinalIgnoreCase))
+                        .Select(w => w.Handle));
+
+                if (TryLaunchPresetProcess(item.Preset))
+                {
+                    await WaitAndBindLaunchedWindowsAsync(
+                        new List<(int, PresetSlotConfig, HashSet<IntPtr>)> { (item.Index, item.Preset, freshBefore) },
+                        claimedHandles,
+                        newlyBoundForRecheck);
+                }
+            }
+
+            // Pass 3: Secondary position alignment pass for freshly spawned Chromium windows
+            // (Chromium sometimes adjusts its own window bounds right after initial paint)
+            if (newlyBoundForRecheck.Count > 0)
+            {
+                await Task.Delay(700);
+                foreach (var (slot, preset) in newlyBoundForRecheck)
+                {
+                    if (!slot.IsDocked && slot.TargetHwnd != IntPtr.Zero && NativeMethods.IsWindow(slot.TargetHwnd))
+                    {
+                        ApplyPresetBoundsAndSave(slot, preset);
+                    }
+                }
+            }
+
+            EnsureAlwaysOnTop(includeSelf: true);
+        }
+        finally
+        {
+            BtnLaunchPresets.Content = "🚀";
+            BtnLaunchPresets.IsEnabled = true;
+            _isRunningPresets = false;
+        }
+    }
+
+    private static bool TryLaunchPresetProcess(PresetSlotConfig preset)
+    {
+        string exe = ResolveExecutablePath(preset);
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+        {
+            return false;
+        }
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                Arguments = BuildBrowserLaunchArgs(preset),
+                UseShellExecute = false
+            };
+            Process.Start(psi);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task WaitAndBindLaunchedWindowsAsync(
+        List<(int Index, PresetSlotConfig Preset, HashSet<IntPtr> BeforeHandles)> waiters,
+        HashSet<IntPtr> claimedHandles,
+        List<(BoundSlot Slot, PresetSlotConfig Preset)> newlyBoundForRecheck)
+    {
+        var remaining = new List<(int Index, PresetSlotConfig Preset, HashSet<IntPtr> BeforeHandles)>(waiters);
+        var startedUtc = DateTime.UtcNow;
+        var keywordGraceUntil = startedUtc.AddSeconds(2.5);
+        var deadline = startedUtc.AddSeconds(15);
+
+        while (remaining.Count > 0 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(250);
+            var windows = NativeMethods.ListTopLevelWindows(_selfHwnd);
+            bool pastGrace = DateTime.UtcNow >= keywordGraceUntil;
+
+            for (int k = remaining.Count - 1; k >= 0; k--)
+            {
+                var (slotIdx, preset, beforeHandles) = remaining[k];
+                string hostHint = "";
+                if (!string.IsNullOrWhiteSpace(preset.Url) && Uri.TryCreate(preset.Url, UriKind.Absolute, out var uri))
+                {
+                    hostHint = uri.Host;
+                }
+
+                // 1st priority: brand-new top-level window matching TitleKeyword or target URL host
+                // (avoids grabbing restored session windows when browser cold-starts with previous tabs)
+                WindowInfo? matched = windows.FirstOrDefault(w =>
+                    !claimedHandles.Contains(w.Handle) &&
+                    !beforeHandles.Contains(w.Handle) &&
+                    string.Equals(w.ProcessName, preset.ProcessName, StringComparison.OrdinalIgnoreCase) &&
+                    ((!string.IsNullOrWhiteSpace(preset.TitleKeyword) && w.Title.IndexOf(preset.TitleKeyword, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                     (!string.IsNullOrWhiteSpace(hostHint) && w.Title.IndexOf(hostHint, StringComparison.OrdinalIgnoreCase) >= 0)) &&
+                    NativeMethods.GetWindowRect(w.Handle, out var r1) && r1.Width >= 250 && r1.Height >= 180);
+
+                // 2nd priority (after grace period or if no keyword configured): any brand-new top-level window of target browser
+                if (matched == null && (pastGrace || string.IsNullOrWhiteSpace(preset.TitleKeyword)))
+                {
+                    matched = windows.FirstOrDefault(w =>
+                        !claimedHandles.Contains(w.Handle) &&
+                        !beforeHandles.Contains(w.Handle) &&
+                        string.Equals(w.ProcessName, preset.ProcessName, StringComparison.OrdinalIgnoreCase) &&
+                        NativeMethods.GetWindowRect(w.Handle, out var r2) && r2.Width >= 250 && r2.Height >= 180);
+                }
+
+                // 3rd priority: existing window that navigated to TitleKeyword (fallback if browser reused a window)
+                if (matched == null && !string.IsNullOrWhiteSpace(preset.TitleKeyword))
+                {
+                    matched = windows.FirstOrDefault(w =>
+                        !claimedHandles.Contains(w.Handle) &&
+                        string.Equals(w.ProcessName, preset.ProcessName, StringComparison.OrdinalIgnoreCase) &&
+                        w.Title.IndexOf(preset.TitleKeyword, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        NativeMethods.GetWindowRect(w.Handle, out var r3) && r3.Width >= 250 && r3.Height >= 180);
+                }
+
+                if (matched != null)
+                {
+                    var slot = _slots[slotIdx];
+                    await Task.Delay(250);
+                    BindSlot(slot, matched);
+                    ApplyPresetBoundsAndSave(slot, preset);
+                    claimedHandles.Add(matched.Handle);
+                    newlyBoundForRecheck.Add((slot, preset));
+                    remaining.RemoveAt(k);
+                }
+            }
+        }
+    }
+
+    private static void ApplyPresetBoundsAndSave(BoundSlot slot, PresetSlotConfig preset)
+    {
+        if (slot.TargetHwnd == IntPtr.Zero || !NativeMethods.IsWindow(slot.TargetHwnd)) return;
+
+        if (preset.Width >= 200 && preset.Height >= 150)
+        {
+            NativeMethods.SetWindowBounds(slot.TargetHwnd, preset.Left, preset.Top, preset.Width, preset.Height, preset.Maximized);
+            slot.SavedNormalRect = new NativeMethods.RECT
+            {
+                Left = preset.Left,
+                Top = preset.Top,
+                Right = preset.Left + preset.Width,
+                Bottom = preset.Top + preset.Height
+            };
+            slot.WasMaximized = preset.Maximized;
+        }
     }
 
     private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
